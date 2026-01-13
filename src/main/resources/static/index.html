@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agentic Orchestrator</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-gray-100 h-screen flex flex-col">
+    <div id="root" class="h-full"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        
+        function App() {
+            const [messages, setMessages] = useState([]);
+            const [input, setInput] = useState("");
+            const [isProcessing, setIsProcessing] = useState(false);
+            const messagesEndRef = useRef(null);
+
+            const scrollToBottom = () => {
+                messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+            };
+
+            useEffect(scrollToBottom, [messages]);
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!input.trim() || isProcessing) return;
+
+                const userMessage = { type: 'user', content: input };
+                setMessages(prev => [...prev, userMessage]);
+                setInput("");
+                setIsProcessing(true);
+
+                const eventSource = new EventSource(`/api/chat/stream?message=${encodeURIComponent(input)}`);
+                
+                // Add initial assistant message placeholder for streaming
+                setMessages(prev => [...prev, { type: 'agent', content: '', status: 'streaming', isStreaming: true }]);
+
+                eventSource.onmessage = (event) => {
+                    const data = JSON.parse(event.data);
+                    
+                    setMessages(prev => {
+                        const lastMsg = prev[prev.length - 1];
+                        
+                        if (data.type === 'token') {
+                            // Accumulate tokens into the streaming message
+                            if (lastMsg && lastMsg.isStreaming) {
+                                return [...prev.slice(0, -1), { ...lastMsg, content: lastMsg.content + data.content }];
+                            }
+                            return prev;
+                        } else if (data.type === 'finish') {
+                            // Replace streaming message with final result
+                            if (lastMsg && lastMsg.isStreaming) {
+                                return [...prev.slice(0, -1), { type: 'agent', content: data.content, status: 'complete' }];
+                            }
+                            return [...prev, { type: 'agent', content: data.content, status: 'complete' }];
+                        } else if (data.type === 'info') {
+                            // Info messages go before the streaming placeholder
+                            if (lastMsg && lastMsg.isStreaming) {
+                                return [...prev.slice(0, -1), { type: 'agent', content: data.content, status: 'info' }, lastMsg];
+                            }
+                            return [...prev, { type: 'agent', content: data.content, status: 'info' }];
+                        } else {
+                            // Other message types (thinking, plan, etc.)
+                            if (lastMsg && lastMsg.isStreaming) {
+                                return [...prev.slice(0, -1), { type: 'agent', content: data.content, status: data.type }, lastMsg];
+                            }
+                            return [...prev, { type: 'agent', content: data.content, status: data.type }];
+                        }
+                    });
+                };
+
+                eventSource.onerror = () => {
+                    eventSource.close();
+                    setIsProcessing(false);
+                };
+            };
+
+            return (
+                <div className="max-w-4xl mx-auto w-full h-full flex flex-col p-4">
+                    <header className="mb-4">
+                        <h1 className="text-2xl font-bold text-gray-800">Agentic Orchestrator</h1>
+                        <p className="text-gray-600">LangChain4j 1.10.0 + Spring Boot 3.4.x</p>
+                    </header>
+
+                    <div className="flex-1 overflow-y-auto bg-white rounded-lg shadow-md p-6 mb-4 space-y-4">
+                        {messages.map((msg, idx) => (
+                            <div key={idx} className={`flex ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                <div className={`max-w-[80%] rounded-lg p-4 ${
+                                    msg.type === 'user' 
+                                        ? 'bg-blue-600 text-white' 
+                                        : msg.status === 'thinking' 
+                                            ? 'bg-gray-100 text-gray-600 text-sm font-mono border-l-4 border-yellow-400' 
+                                            : msg.status === 'plan'
+                                                ? 'bg-purple-100 text-purple-800 border-l-4 border-purple-500'
+                                                : 'bg-white border border-gray-200 text-gray-800'
+                                }`}>
+                                    <div className="flex items-center gap-2 mb-1">
+                                        {msg.type === 'agent' && (
+                                            <span className="text-xs font-bold uppercase tracking-wider opacity-70">
+                                                {msg.status}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <pre className="whitespace-pre-wrap font-sans">{msg.content}</pre>
+                                </div>
+                            </div>
+                        ))}
+                        <div ref={messagesEndRef} />
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="flex gap-2">
+                        <input
+                            type="text"
+                            value={input}
+                            onChange={(e) => setInput(e.target.value)}
+                            placeholder="Enter your request..."
+                            className="flex-1 p-4 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            disabled={isProcessing}
+                        />
+                        <button 
+                            type="submit" 
+                            disabled={isProcessing}
+                            className="px-6 py-4 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 disabled:opacity-50"
+                        >
+                            Send
+                        </button>
+                    </form>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
