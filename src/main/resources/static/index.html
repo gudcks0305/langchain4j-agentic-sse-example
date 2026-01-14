@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ko">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,130 +8,304 @@
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        .agent-card { transition: all 0.3s ease; }
+        .agent-card.active { box-shadow: 0 0 0 2px #3b82f6; }
+        .streaming-cursor::after { content: '▋'; animation: blink 1s infinite; }
+        @keyframes blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+        .fade-in { animation: fadeIn 0.3s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
 </head>
-<body class="bg-gray-100 h-screen flex flex-col">
-    <div id="root" class="h-full"></div>
+<body class="bg-gray-900 min-h-screen text-gray-100">
+    <div id="root" class="h-screen"></div>
 
     <script type="text/babel">
         const { useState, useEffect, useRef } = React;
-        
-        function App() {
-            const [messages, setMessages] = useState([]);
-            const [input, setInput] = useState("");
-            const [isProcessing, setIsProcessing] = useState(false);
-            const messagesEndRef = useRef(null);
 
-            const scrollToBottom = () => {
-                messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        // Agent 정보 매핑 (Simple 모드: Analyzer만 사용)
+        const AGENT_CONFIG = {
+            ANALYZER: { name: 'Analyzer', color: 'green', icon: '🔍', desc: '데이터 분석 담당' }
+        };
+
+        // Agent 카드 컴포넌트
+        function AgentCard({ agentType, responses, isActive, isStreaming }) {
+            const config = AGENT_CONFIG[agentType] || { name: agentType, color: 'gray', icon: '🤖', desc: '' };
+            const colorClasses = {
+                blue: 'border-blue-500 bg-blue-500/10',
+                purple: 'border-purple-500 bg-purple-500/10',
+                green: 'border-green-500 bg-green-500/10',
+                orange: 'border-orange-500 bg-orange-500/10',
+                gray: 'border-gray-500 bg-gray-500/10'
             };
 
-            useEffect(scrollToBottom, [messages]);
+            return (
+                <div className={`agent-card rounded-lg border-2 p-4 ${colorClasses[config.color]} ${isActive ? 'active' : ''}`}>
+                    <div className="flex items-center gap-2 mb-3">
+                        <span className="text-2xl">{config.icon}</span>
+                        <div>
+                            <h3 className="font-bold text-lg">{config.name}</h3>
+                            <p className="text-xs text-gray-400">{config.desc}</p>
+                        </div>
+                        {isActive && (
+                            <span className="ml-auto px-2 py-1 bg-blue-600 rounded-full text-xs animate-pulse">
+                                진행 중
+                            </span>
+                        )}
+                    </div>
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                        {responses.map((resp, idx) => (
+                            <div key={idx} className="fade-in text-sm bg-gray-800/50 rounded p-2">
+                                <pre className={`whitespace-pre-wrap font-sans ${isStreaming && idx === responses.length - 1 ? 'streaming-cursor' : ''}`}>
+                                    {resp.content}
+                                </pre>
+                            </div>
+                        ))}
+                        {responses.length === 0 && (
+                            <p className="text-gray-500 text-sm italic">대기 중...</p>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        // 워크플로우 정보 컴포넌트
+        function WorkflowInfo({ messages }) {
+            return (
+                <div className="bg-gray-800 rounded-lg p-3 mb-4">
+                    <h3 className="text-sm font-semibold text-gray-400 mb-2">📊 워크플로우 상태</h3>
+                    <div className="space-y-1">
+                        {messages.map((msg, idx) => (
+                            <div key={idx} className="text-xs text-gray-300 fade-in">
+                                <span className="text-blue-400">→</span> {msg}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // 최종 결과 컴포넌트
+        function FinalResult({ result }) {
+            if (!result) return null;
+            return (
+                <div className="bg-gradient-to-r from-green-900/50 to-blue-900/50 rounded-lg p-6 border border-green-500/30 fade-in">
+                    <h3 className="text-lg font-bold mb-3 flex items-center gap-2">
+                        <span>🎉</span> 최종 결과
+                    </h3>
+                    <div className="bg-gray-900/50 rounded-lg p-4">
+                        <pre className="whitespace-pre-wrap font-sans text-gray-100">{result}</pre>
+                    </div>
+                </div>
+            );
+        }
+
+        // 세션 ID 생성 함수
+        const generateSessionId = () => {
+            return 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+        };
+
+        // 메인 앱
+        function App() {
+            const [input, setInput] = useState("");
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [workflowMessages, setWorkflowMessages] = useState([]);
+            const [agentResponses, setAgentResponses] = useState({});
+            const [activeAgent, setActiveAgent] = useState(null);
+            const [streamingAgent, setStreamingAgent] = useState(null);
+            const [finalResult, setFinalResult] = useState(null);
+            const [userMessages, setUserMessages] = useState([]);
+            const [sessionId] = useState(() => generateSessionId());
 
             const handleSubmit = async (e) => {
                 e.preventDefault();
                 if (!input.trim() || isProcessing) return;
 
-                const userMessage = { type: 'user', content: input };
-                setMessages(prev => [...prev, userMessage]);
+                const userMsg = input;
+                setUserMessages(prev => [...prev, userMsg]);
                 setInput("");
                 setIsProcessing(true);
+                setWorkflowMessages([]);
+                setAgentResponses({});
+                setActiveAgent(null);
+                setFinalResult(null);
 
-                const eventSource = new EventSource(`/api/chat/stream?message=${encodeURIComponent(input)}`);
-                
-                // Add initial assistant message placeholder for streaming
-                setMessages(prev => [...prev, { type: 'agent', content: '', status: 'streaming', isStreaming: true }]);
+                const eventSource = new EventSource(`/api/chat/stream?sessionId=${sessionId}&message=${encodeURIComponent(userMsg)}`);
 
                 eventSource.onmessage = (event) => {
-                    const data = JSON.parse(event.data);
-                    
-                    setMessages(prev => {
-                        const lastMsg = prev[prev.length - 1];
-                        
-                        if (data.type === 'token') {
-                            // Accumulate tokens into the streaming message
-                            if (lastMsg && lastMsg.isStreaming) {
-                                return [...prev.slice(0, -1), { ...lastMsg, content: lastMsg.content + data.content }];
-                            }
-                            return prev;
-                        } else if (data.type === 'finish') {
-                            // Replace streaming message with final result
-                            if (lastMsg && lastMsg.isStreaming) {
-                                return [...prev.slice(0, -1), { type: 'agent', content: data.content, status: 'complete' }];
-                            }
-                            return [...prev, { type: 'agent', content: data.content, status: 'complete' }];
-                        } else if (data.type === 'info') {
-                            // Info messages go before the streaming placeholder
-                            if (lastMsg && lastMsg.isStreaming) {
-                                return [...prev.slice(0, -1), { type: 'agent', content: data.content, status: 'info' }, lastMsg];
-                            }
-                            return [...prev, { type: 'agent', content: data.content, status: 'info' }];
-                        } else {
-                            // Other message types (thinking, plan, etc.)
-                            if (lastMsg && lastMsg.isStreaming) {
-                                return [...prev.slice(0, -1), { type: 'agent', content: data.content, status: data.type }, lastMsg];
-                            }
-                            return [...prev, { type: 'agent', content: data.content, status: data.type }];
-                        }
-                    });
+                    try {
+                        const data = JSON.parse(event.data);
+                        handleEvent(data);
+                    } catch (err) {
+                        console.error('Parse error:', err);
+                    }
                 };
 
                 eventSource.onerror = () => {
                     eventSource.close();
                     setIsProcessing(false);
+                    setActiveAgent(null);
+                    setStreamingAgent(null);
                 };
             };
 
+            const handleEvent = (data) => {
+                const { eventType, agentType, content } = data;
+
+                switch (eventType) {
+                    case 'WORKFLOW_INFO':
+                        setWorkflowMessages(prev => [...prev, content]);
+                        break;
+
+                    case 'AGENT_START':
+                        setActiveAgent(agentType);
+                        setStreamingAgent(null);
+                        break;
+
+                    case 'AGENT_TOKEN':
+                        setStreamingAgent(agentType);
+                        setAgentResponses(prev => {
+                            const agentData = prev[agentType] || [];
+                            const lastIdx = agentData.length - 1;
+
+                            if (lastIdx >= 0 && agentData[lastIdx].isStreaming) {
+                                const updated = [...agentData];
+                                updated[lastIdx] = {
+                                    ...updated[lastIdx],
+                                    content: updated[lastIdx].content + content
+                                };
+                                return { ...prev, [agentType]: updated };
+                            }
+
+                            return {
+                                ...prev,
+                                [agentType]: [...agentData, { content, isStreaming: true }]
+                            };
+                        });
+                        break;
+
+                    case 'AGENT_COMPLETE':
+                        setStreamingAgent(null);
+                        setAgentResponses(prev => {
+                            const agentData = prev[agentType] || [];
+                            const lastIdx = agentData.length - 1;
+
+                            if (lastIdx >= 0) {
+                                const updated = [...agentData];
+                                updated[lastIdx] = { ...updated[lastIdx], isStreaming: false };
+                                return { ...prev, [agentType]: updated };
+                            }
+                            return prev;
+                        });
+                        break;
+
+                    case 'FINAL_RESULT':
+                        setFinalResult(content);
+                        setIsProcessing(false);
+                        setActiveAgent(null);
+                        break;
+
+                    case 'ERROR':
+                        setWorkflowMessages(prev => [...prev, `❌ 오류: ${content}`]);
+                        setIsProcessing(false);
+                        break;
+
+                    default:
+                        console.log('Unknown event:', eventType);
+                }
+            };
+
+            // Agent 그리드 표시 조건: 처리 중이거나 응답 데이터가 있을 때
+            const showAgentGrid = isProcessing || Object.keys(agentResponses).length > 0;
+
             return (
-                <div className="max-w-4xl mx-auto w-full h-full flex flex-col p-4">
-                    <header className="mb-4">
-                        <h1 className="text-2xl font-bold text-gray-800">Agentic Orchestrator</h1>
-                        <p className="text-gray-600">LangChain4j 1.10.0 + Spring Boot 3.4.x</p>
+                <div className="h-full flex flex-col">
+                    {/* 헤더 */}
+                    <header className="bg-gray-800 border-b border-gray-700 px-6 py-4">
+                        <h1 className="text-2xl font-bold bg-gradient-to-r from-green-400 to-blue-400 bg-clip-text text-transparent">
+                            AI Analyzer
+                        </h1>
+                        <p className="text-gray-400 text-sm">LangChain4j 1.10.0 + Simple Agent Mode</p>
                     </header>
 
-                    <div className="flex-1 overflow-y-auto bg-white rounded-lg shadow-md p-6 mb-4 space-y-4">
-                        {messages.map((msg, idx) => (
-                            <div key={idx} className={`flex ${msg.type === 'user' ? 'justify-end' : 'justify-start'}`}>
-                                <div className={`max-w-[80%] rounded-lg p-4 ${
-                                    msg.type === 'user' 
-                                        ? 'bg-blue-600 text-white' 
-                                        : msg.status === 'thinking' 
-                                            ? 'bg-gray-100 text-gray-600 text-sm font-mono border-l-4 border-yellow-400' 
-                                            : msg.status === 'plan'
-                                                ? 'bg-purple-100 text-purple-800 border-l-4 border-purple-500'
-                                                : 'bg-white border border-gray-200 text-gray-800'
-                                }`}>
-                                    <div className="flex items-center gap-2 mb-1">
-                                        {msg.type === 'agent' && (
-                                            <span className="text-xs font-bold uppercase tracking-wider opacity-70">
-                                                {msg.status}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <pre className="whitespace-pre-wrap font-sans">{msg.content}</pre>
+                    {/* 메인 콘텐츠 */}
+                    <main className="flex-1 overflow-auto p-6">
+                        <div className="max-w-7xl mx-auto space-y-6">
+                            {/* 사용자 메시지 */}
+                            {userMessages.length > 0 && (
+                                <div className="space-y-2">
+                                    {userMessages.map((msg, idx) => (
+                                        <div key={idx} className="flex justify-end">
+                                            <div className="bg-blue-600 rounded-lg px-4 py-2 max-w-[70%]">
+                                                <p className="text-white">{msg}</p>
+                                            </div>
+                                        </div>
+                                    ))}
                                 </div>
-                            </div>
-                        ))}
-                        <div ref={messagesEndRef} />
-                    </div>
+                            )}
 
-                    <form onSubmit={handleSubmit} className="flex gap-2">
-                        <input
-                            type="text"
-                            value={input}
-                            onChange={(e) => setInput(e.target.value)}
-                            placeholder="Enter your request..."
-                            className="flex-1 p-4 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            disabled={isProcessing}
-                        />
-                        <button 
-                            type="submit" 
-                            disabled={isProcessing}
-                            className="px-6 py-4 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 disabled:opacity-50"
-                        >
-                            Send
-                        </button>
-                    </form>
+                            {/* 워크플로우 상태 */}
+                            {workflowMessages.length > 0 && (
+                                <WorkflowInfo messages={workflowMessages} />
+                            )}
+
+                            {/* Agent 카드 - 처리 시작 시 바로 표시 */}
+                            {showAgentGrid && (
+                                <div className="max-w-2xl mx-auto">
+                                    {Object.keys(AGENT_CONFIG).map(agentKey => (
+                                        <AgentCard
+                                            key={agentKey}
+                                            agentType={agentKey}
+                                            responses={agentResponses[agentKey] || []}
+                                            isActive={activeAgent === agentKey}
+                                            isStreaming={streamingAgent === agentKey}
+                                        />
+                                    ))}
+                                </div>
+                            )}
+
+                            {/* 최종 결과 */}
+                            {finalResult && <FinalResult result={finalResult} />}
+
+                            {/* 초기 안내 */}
+                            {!showAgentGrid && !finalResult && (
+                                <div className="text-center py-20 text-gray-500">
+                                    <div className="text-6xl mb-4">🤖</div>
+                                    <h2 className="text-xl font-semibold mb-2">멀티 에이전트 오케스트레이션</h2>
+                                    <p className="text-sm">메시지를 입력하면 여러 전문 에이전트가 협력하여 답변합니다</p>
+                                </div>
+                            )}
+                        </div>
+                    </main>
+
+                    {/* 입력 폼 */}
+                    <footer className="bg-gray-800 border-t border-gray-700 p-4">
+                        <form onSubmit={handleSubmit} className="max-w-4xl mx-auto flex gap-3">
+                            <input
+                                type="text"
+                                value={input}
+                                onChange={(e) => setInput(e.target.value)}
+                                placeholder="질문을 입력하세요..."
+                                className="flex-1 bg-gray-700 border border-gray-600 rounded-lg px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                disabled={isProcessing}
+                            />
+                            <button
+                                type="submit"
+                                disabled={isProcessing}
+                                className="px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg font-semibold transition-colors"
+                            >
+                                {isProcessing ? (
+                                    <span className="flex items-center gap-2">
+                                        <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24">
+                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                                        </svg>
+                                        처리 중
+                                    </span>
+                                ) : '전송'}
+                            </button>
+                        </form>
+                    </footer>
                 </div>
             );
         }

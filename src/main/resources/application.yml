@@ -23,6 +23,11 @@ langchain4j:
       model-name: gpt-5.2-chat-latest
       log-requests: true
       log-responses: true
+    streaming-chat-model:
+      api-key: ${OPENAI_API_KEY}
+      model-name: gpt-5.2-chat-latest
+      log-requests: true
+      log-responses: true
     embedding-model:
       api-key: ${OPENAI_API_KEY}
       model-name: text-embedding-3-small
